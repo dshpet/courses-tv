@@ -131,7 +131,7 @@ class GuidebookActivity : TvActivity() {
         }
     }
 
-    /** The PDF, from the TV's cache if it was fetched lately. */
+    /** The PDF, from the TV's cache if it was fetched lately or can't be fetched again. */
     private suspend fun download(courseId: Int, url: String, progress: (Int) -> Unit): File = withContext(Dispatchers.IO) {
         val dir = cacheDir.resolve("guidebooks").apply { mkdirs() }
         val file = dir.resolve("$courseId.pdf")
@@ -158,6 +158,9 @@ class GuidebookActivity : TvActivity() {
                 }
             }
             if (!part.renameTo(file)) throw IOException("not saved")
+        } catch (e: IOException) {
+            if (file.length() > 0) return@withContext file
+            throw e
         } finally {
             part.delete()
         }

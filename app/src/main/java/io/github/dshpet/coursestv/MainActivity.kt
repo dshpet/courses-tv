@@ -26,7 +26,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,6 +47,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.lifecycleScope
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.Icon
 import androidx.tv.material3.Surface
@@ -192,8 +192,9 @@ class MainActivity : TvActivity() {
             }
         }
         options?.let { item ->
+            // A removal that ends after its menu closed doesn't close another card's menu.
             WatchingOptions(item) { removed ->
-                options = null
+                if (options == item) options = null
                 if (removed) reloads++
             }
         }
@@ -202,7 +203,6 @@ class MainActivity : TvActivity() {
     /** Select held on a Continue Watching card. Remove can't be undone, so it takes a second Select. */
     @Composable
     private fun WatchingOptions(item: Item, onClose: (removed: Boolean) -> Unit) {
-        val scope = rememberCoroutineScope()
         var confirming by remember { mutableStateOf(false) }
         var busy by remember { mutableStateOf(false) }
         var failed by remember { mutableStateOf(false) }
@@ -231,7 +231,8 @@ class MainActivity : TvActivity() {
                         return@remove
                     }
                     busy = true
-                    scope.launch {
+                    // In the screen's scope, so the row reloads even if Back closes the menu.
+                    lifecycleScope.launch {
                         failed = attempt { catalog.hideFromContinueWatching(item.courseId) }.isFailure
                         busy = false
                         if (!failed) onClose(true)

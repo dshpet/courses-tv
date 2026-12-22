@@ -113,6 +113,10 @@ class CourseActivity : TvActivity() {
         val play = remember { FocusRequester() }
         val numbers = course.lectures.map { it.number }
         val rows = remember(numbers) { numbers.associateWith { FocusRequester() } }
+        // Here, not in the header: that is dropped, with its scope, once scrolled out of view.
+        val myList = remember { MyList(course) }
+        val resumes = LocalResumes.current
+        LaunchedEffect(resumes) { myList.read() }
 
         // Darker behind the lecture list, from the moment a lecture has the focus.
         val scrolled by remember { derivedStateOf { list.firstVisibleItemIndex > 0 } }
@@ -127,6 +131,7 @@ class CourseActivity : TvActivity() {
                         Header(
                             course,
                             next,
+                            myList,
                             play,
                             Modifier
                                 .onFocusChanged {
@@ -237,16 +242,38 @@ class CourseActivity : TvActivity() {
         return rows[number]?.requestFocus() == true
     }
 
+    /** Whether My List holds [course]. Each change is confirmed by reading the list again. */
+    private inner class MyList(private val course: Course) {
+        // Null while unknown; a failed read is kept and Select reads it again.
+        private var entry by mutableStateOf<Result<ListEntry?>?>(null)
+        private var busy = false
+
+        val holds: Boolean get() = entry?.getOrNull() != null
+        var changeFailed by mutableStateOf(false)
+            private set
+
+        suspend fun read() {
+            if (!busy) entry = attempt { catalog.listEntry(course.id) }
+        }
+
+        fun toggle() {
+            val known = entry
+            if (busy || known == null) return
+            busy = true
+            changeFailed = false
+            lifecycleScope.launch {
+                val current = known.getOrNull()
+                if (known.isSuccess) {
+                    changeFailed = attempt { if (current != null) catalog.removeFromList(current) else catalog.addToList(course) }.isFailure
+                }
+                busy = false
+                read()
+            }
+        }
+    }
+
     @Composable
-    private fun Header(course: Course, next: Lecture?, play: FocusRequester, modifier: Modifier) {
-        val scope = rememberCoroutineScope()
-        // Null while unknown; a failed read is kept and Select reads it again. Each change is
-        // confirmed by reading the list again.
-        var entry by remember { mutableStateOf<Result<ListEntry?>?>(null) }
-        var busy by remember { mutableStateOf(false) }
-        var changeFailed by remember { mutableStateOf(false) }
-        val resumes = LocalResumes.current
-        LaunchedEffect(resumes) { if (!busy) entry = readEntry(course.id) }
+    private fun Header(course: Course, next: Lecture?, myList: MyList, play: FocusRequester, modifier: Modifier) {
         val finished = course.lectures.count { it.isFinished }
 
         val all = finished == course.lectures.size
@@ -275,20 +302,7 @@ class CourseActivity : TvActivity() {
                     }
                     TvButton(label, { play(course.id, target.number) }, Modifier.focusRequester(play), Icons.play)
                 }
-                val current = entry?.getOrNull()
-                TvButton("My List", {
-                    val known = entry
-                    if (busy || known == null) return@TvButton
-                    busy = true
-                    changeFailed = false
-                    scope.launch {
-                        if (known.isSuccess) {
-                            changeFailed = attempt { if (current != null) catalog.removeFromList(current) else catalog.addToList(course) }.isFailure
-                        }
-                        entry = readEntry(course.id)
-                        busy = false
-                    }
-                }, icon = if (current != null) Icons.check else Icons.add)
+                TvButton("My List", myList::toggle, icon = if (myList.holds) Icons.check else Icons.add)
                 if (course.guidebook.isNotEmpty()) {
                     TvButton("Guidebook", { launch(GuidebookActivity.intent(this@CourseActivity, course)) }, icon = Icons.book)
                 }
@@ -297,7 +311,7 @@ class CourseActivity : TvActivity() {
                     TvButton(label, { launch(ProfessorActivity.intent(this@CourseActivity, course.professors)) }, icon = Icons.person)
                 }
             }
-            if (changeFailed) {
+            if (myList.changeFailed) {
                 Text("My List couldn’t be changed. Check the TV’s connection, then try again.", color = Palette.accent, modifier = Modifier.padding(top = 12.dp))
             }
             if (next != null && next.isStarted) {
@@ -344,8 +358,6 @@ class CourseActivity : TvActivity() {
             }
         }
     }
-
-    private suspend fun readEntry(courseId: Int): Result<ListEntry?> = attempt { catalog.listEntry(courseId) }
 
     private fun facts(lecture: Lecture) = listOfNotNull(
         "${(lecture.seconds + 30) / 60} min",

@@ -89,9 +89,8 @@ class Catalog(private val api: Api, private val scope: CoroutineScope, private v
     }
 
     /** Removes a course from Continue Watching, here and on the website; its progress stays. */
-    suspend fun hideFromContinueWatching(courseId: Int) {
+    suspend fun hideFromContinueWatching(courseId: Int) = change(PROGRESS) {
         api.post("${Hosts.API}/rest/V1/lectureprogress/mine/suppression", JSONObject().put("course_id", courseId.toString()))
-        forget(PROGRESS)
     }
 
     /** Each watched course's [Mark], by course id; a course whose size can't be read is left out. */
@@ -180,19 +179,17 @@ class Catalog(private val api: Api, private val scope: CoroutineScope, private v
         Parse.listEntries(myListJson(Source.Exact)).firstOrNull { it.courseId == courseId && it.lecture == 0 }
     }
 
-    suspend fun addToList(course: Course) {
+    suspend fun addToList(course: Course) = change(MY_LIST) {
         // Empty once the website's own session has lapsed.
         val customerId = customer().text("id").ifEmpty { throw IOException("no customer id") }
         api.post(
             "${Hosts.SITE}/rest/V1/watchlist/mine/items",
             JSONObject().put("watchlist", JSONObject().put("customer_id", customerId).put("product_id", course.productId)),
         )
-        forget(MY_LIST)
     }
 
-    suspend fun removeFromList(entry: ListEntry) {
+    suspend fun removeFromList(entry: ListEntry) = change(MY_LIST) {
         api.delete("${Hosts.SITE}/rest/V1/watchlist/mine/items/${entry.itemId}")
-        forget(MY_LIST)
     }
 
     suspend fun account(): Account = work {
@@ -217,11 +214,19 @@ class Catalog(private val api: Api, private val scope: CoroutineScope, private v
     }
 
     /** Marks [lecture] as watched to its end, or not watched at all, after any save in flight. */
-    suspend fun markWatched(course: Course, lecture: Lecture, watched: Boolean) {
+    suspend fun markWatched(course: Course, lecture: Lecture, watched: Boolean) = change(PROGRESS) {
         saving?.join()
         postProgress(course, lecture, if (watched) lecture.seconds else 0)
-        forget(PROGRESS)
     }
+
+    /** Changes the account in the app's scope, so leaving the screen doesn't drop it; [stale] reads are then read again. */
+    private suspend fun change(stale: String, block: suspend () -> Unit) = scope.async {
+        try {
+            block()
+        } finally {
+            forget(stale) // also after a failure: the service may have made the change
+        }
+    }.await()
 
     private suspend fun postProgress(course: Course, lecture: Lecture, seconds: Int) {
         api.post(
@@ -284,8 +289,14 @@ class Catalog(private val api: Api, private val scope: CoroutineScope, private v
     private suspend fun fetch(url: String): JSONObject {
         val generation = stash.generation
         val text = api.get(url)
+        // Read before it is kept: a damaged answer must not replace a good one.
+        val json = try {
+            JSONObject(text)
+        } catch (e: JSONException) {
+            throw IOException("not JSON", e)
+        }
         scope.launch(Dispatchers.IO) { stash.write(url, text, generation) }
-        return JSONObject(text)
+        return json
     }
 
     /** A personal row that fails to load is left out ([empty]); a lapsed session, or nothing kept, fails the screen. */
