@@ -437,9 +437,10 @@ class PlayerActivity : TvActivity() {
 
         Box(Modifier.fillMaxSize().focusRequester(focus).focusable().onKeyEvent(::onKey)) {
             ContentFrame(player, Modifier.fillMaxSize())
-            // Beside the settings panel while it is open, so a new size can be seen.
+            // Above the controls and the next lecture's card. Beside the settings panel while it is
+            // open, so a new size can be seen.
             val panel = if (controls && zone == Zone.Panel) SETTINGS_WIDTH else 0.dp
-            Captions(state.cues, captionLook, captionSize, lifted = controls, modifier = Modifier.align(Alignment.BottomCenter).padding(end = panel))
+            Captions(state.cues, captionLook, captionSize, lifted = controls || upNext, modifier = Modifier.align(Alignment.BottomCenter).padding(end = panel))
             if (state.buffering && state.error == null) Spinner(Modifier.align(Alignment.Center))
             AnimatedVisibility(controls, enter = fadeIn(tween(150)), exit = fadeOut(tween(400))) {
                 PlayerControls(course, current, state.playWhenReady, time, speed, onBar = zone == Zone.Bar, buttons, selected)
