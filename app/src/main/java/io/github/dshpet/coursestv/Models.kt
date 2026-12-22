@@ -373,6 +373,7 @@ object Parse {
             ).joinToString(" · "),
             backdrop = Images.backdrop(course.courseId),
             courseId = course.courseId,
+            key = "recent:${course.courseId}", // not the same card as the course's in other rows
         )
     }
 

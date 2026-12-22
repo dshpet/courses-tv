@@ -207,7 +207,7 @@ class Catalog(
 
     /** The subscription check before playing; a "no" is asked again next time. */
     suspend fun canPlay(): Boolean =
-        shared("entitlement") { JSONObject(api.get("${Hosts.API}/rest/V1/entitlement/mine")).optBoolean("plus") }.also { if (!it) forget("entitlement") }
+        shared("entitlement") { json(api.get("${Hosts.API}/rest/V1/entitlement/mine")).optBoolean("plus") }.also { if (!it) forget("entitlement") }
 
     /** Saves a lecture's position in the app's scope (leaving the player doesn't cancel it), in order. */
     fun saveProgress(course: Course, lecture: Lecture, seconds: Int) {
@@ -249,7 +249,7 @@ class Catalog(
         )
     }
 
-    /** Forgets everything, also what the TV kept, so the next account sees nothing of this one's. */
+    /** Forgets every answer, also those the TV kept, so the next account sees nothing of this one's lists and progress. */
     fun clearCache() {
         synchronized(cache) { cache.clear() }
         stash.clear()
@@ -272,7 +272,7 @@ class Catalog(
     // The website's customer record: the first name, and the id the watchlist needs. Never kept on
     // the TV: it holds a sign-in token.
     private suspend fun customer(): JSONObject =
-        JSONObject(api.get("${Hosts.SITE}/customer/section/load/?sections=customer")).optJSONObject("customer") ?: JSONObject()
+        json(api.get("${Hosts.SITE}/customer/section/load/?sections=customer")).optJSONObject("customer") ?: JSONObject()
 
     private suspend fun <T : Any> progress(key: String, query: String, source: Source, parse: (JSONObject) -> T): T =
         read("$PROGRESS/$key", "${Hosts.API}/rest/V1/lectureprogress/mine?$query", source, PERSONAL_MILLIS, waitForSave = true, parse)
@@ -304,13 +304,14 @@ class Catalog(
         val generation = stash.generation
         val text = api.get(url)
         // Read before it is kept: a damaged answer must not replace a good one.
-        val json = try {
-            JSONObject(text)
-        } catch (e: JSONException) {
-            throw IOException("not JSON", e)
-        }
-        scope.launch(Dispatchers.IO) { stash.write(url, text, generation) }
-        return json
+        return json(text).also { scope.launch(Dispatchers.IO) { stash.write(url, text, generation) } }
+    }
+
+    /** An answer that isn't a JSON object (a proxy's page, one cut short) counts as not reached. */
+    private fun json(text: String): JSONObject = try {
+        JSONObject(text)
+    } catch (e: JSONException) {
+        throw IOException("not JSON", e)
     }
 
     /** A personal row that fails to load is left out ([empty]); a lapsed session, or nothing kept, fails the screen. */

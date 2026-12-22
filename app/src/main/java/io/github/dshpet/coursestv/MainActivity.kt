@@ -214,7 +214,7 @@ class MainActivity : TvActivity() {
             buildList {
                 add((if (item.progress > 0f) "Resume lecture ${item.lecture}" else "Play lecture ${item.lecture}") to {
                     onClose(false)
-                    play(item.courseId, item.lecture)
+                    play(item.courseId)
                 })
                 if (item.progress > 0f) {
                     add("Play from the beginning" to {
@@ -255,28 +255,30 @@ class MainActivity : TvActivity() {
         val field = rememberTextFieldState()
         val query = field.text.toString()
         val first = remember { FocusRequester() }
+        // With its query: the last results stay on screen while the next are found.
         val results = load(query, keepOnFailure = false) {
             if (query.isNotBlank()) delay(250) // once typing pauses
-            catalog.search(query)
+            query to catalog.search(query)
         }
+        val (found, courses) = (results as? Load.Ready)?.value ?: ("" to emptyList())
         LaunchedEffect(Unit) { attempt { catalog.prepareSearch() } }
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.padding(start = Dimens.screenH, top = 12.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 // Down goes to the first result, not to the one under the field.
-                SearchField(field, toResults = { (results as? Load.Ready)?.value?.isNotEmpty() == true && first.requestFocus() })
+                SearchField(field, toResults = { courses.isNotEmpty() && first.requestFocus() })
                 Text(
                     when {
                         query.isBlank() || results is Load.Failed -> ""
-                        results is Load.Ready && results.value.isEmpty() -> "No courses match “${query.trim()}”"
-                        results is Load.Ready -> if (results.value.size == 1) "1 course" else "${results.value.size} courses"
-                        else -> "Searching…"
+                        found != query -> "Searching…"
+                        courses.isEmpty() -> "No courses match “${query.trim()}”"
+                        else -> if (courses.size == 1) "1 course" else "${courses.size} courses"
                     },
                     color = Palette.dim,
                     modifier = Modifier.padding(start = 24.dp),
                 )
             }
             // A new grid for each query, so its first result is at the top.
-            if (results is Load.Ready) key(query.trim()) { ItemGrid(results.value, onFocus = {}, onClick = ::open, modifier = Modifier.weight(1f), first = first) }
+            if (courses.isNotEmpty()) key(found.trim()) { ItemGrid(courses, onFocus = {}, onClick = ::open, modifier = Modifier.weight(1f), first = first) }
             if (results is Load.Failed) LoadError(results, ::signInAgain)
         }
     }

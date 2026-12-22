@@ -70,11 +70,12 @@ abstract class TvActivity : ComponentActivity() {
 
     fun open(item: Item) = when {
         item.subject.isNotEmpty() -> launch(SubjectActivity.intent(this, item.subject, item.title))
-        item.plays -> play(item.courseId, item.lecture)
+        item.plays -> play(item.courseId)
         else -> openCourse(item.courseId, item.lecture)
     }
 
-    fun play(courseId: Int, lecture: Int, fromStart: Boolean = false) {
+    /** [lecture] 0: the course's next one by the service's progress, which can be ahead of what the screen shows. */
+    fun play(courseId: Int, lecture: Int = 0, fromStart: Boolean = false) {
         if (claimLaunch()) player.launch(PlayerActivity.intent(this, courseId, lecture, fromStart))
     }
 

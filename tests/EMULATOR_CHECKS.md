@@ -50,7 +50,8 @@ Manual checks on a Google TV emulator with your own account.
 - Quality, speed and caption size apply at once and persist.
 - Caption style: `adb shell settings put secure accessibility_captioning_preset 2` and
   `… accessibility_captioning_font_scale 1.5`; undo with `settings delete secure …`.
-- In the last 20 s, "Next lecture in N s"; Select plays it.
+- In the last 7 s, "Next lecture in N s"; Select plays it, Back leaves with this lecture watched and
+  Continue Watching at the next. Select just as the lecture changes stays on the next one.
 - Still watching: on a finished course, end each lecture with
   `adb shell cmd media_session dispatch fast-forward` (15 s a press; not counted as the remote).
   Lecture 4 waits at 0:00 behind the prompt and `dumpsys power` shows no wake lock. Any remote key
@@ -70,5 +71,6 @@ Manual checks on a Google TV emulator with your own account.
 - Sign out → the welcome screen, still signed out after a relaunch.
 - Offline: `adb shell cmd connectivity set-chain3-enabled true` and
   `… set-package-networking-enabled false io.github.dshpet.coursestv`, force-stop and reopen →
-  "Can't connect" on Home and Search; My List says it couldn't be changed. Undo with
+  Home, and Search if it was opened before, as last loaded; "Can't connect" where the TV kept
+  nothing, as after `pm clear`; My List on a course says it couldn't be changed. Undo with
   `set-chain3-enabled false`.

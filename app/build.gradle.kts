@@ -14,8 +14,8 @@ android {
         applicationId = "io.github.dshpet.coursestv"
         minSdk = 34
         targetSdk = 37
-        versionCode = 19
-        versionName = "0.19"
+        versionCode = 20
+        versionName = "0.20"
         buildConfigField("boolean", "WRITES", "true")
     }
 

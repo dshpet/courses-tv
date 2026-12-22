@@ -5,7 +5,7 @@ import kotlin.math.abs
 /**
  * When and what to save of the position in a course's lectures (seconds): every 30 s of playback,
  * on pause, on leaving and on moving to another lecture. The first two minutes are not saved, a
- * finished lecture stays finished, and reaching the closing 10% saves it as watched to its end.
+ * finished lecture stays finished, and stopping in the closing 10% saves it as watched to its end.
  */
 class ProgressSaver(lecture: Lecture, start: Int, private val send: (Lecture, Int) -> Unit) {
 
@@ -23,10 +23,10 @@ class ProgressSaver(lecture: Lecture, start: Int, private val send: (Lecture, In
 
     private val isFinished: Boolean get() = lecture.isFinished || lecture.number in finished
 
-    /** Saves once playback is 30 s away from the last save, either way. */
+    /** Saves once playback is 30 s away from the last save, either way; not in the closing 10%, which a seek may reach by mistake. */
     fun playing(seconds: Int) {
         position = seconds
-        if (abs(seconds - saved) >= EVERY_SECONDS) save(seconds)
+        if (!lecture.finishes(seconds) && abs(seconds - saved) >= EVERY_SECONDS) save(seconds)
     }
 
     fun save(seconds: Int) {

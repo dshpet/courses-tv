@@ -76,8 +76,6 @@ function setup({ pages, assets }) {
     browser = spawn(CHROMIUM, [
       "--headless=new", "--remote-debugging-port=0", `--user-data-dir=${userDataDir}`,
       "--no-first-run", "--no-default-browser-check", "--window-size=960,540",
-      // Back must reload the document as observed in the TV WebView, not restore it from bfcache.
-      "--disable-features=BackForwardCache",
       // D-pad keys move focus spatially, as in the TV WebView.
       "--enable-spatial-navigation", "about:blank",
     ], { stdio: ["ignore", "ignore", "pipe"], detached: true });
@@ -105,8 +103,7 @@ function setup({ pages, assets }) {
       cdp.send("Fetch.fulfillRequest", {
         requestId,
         responseCode: 200,
-        // no-store keeps the page out of the back/forward cache, like the live Magento pages.
-        responseHeaders: [{ name: "Content-Type", value: "text/html" }, { name: "Cache-Control", value: "no-store" }],
+        responseHeaders: [{ name: "Content-Type", value: "text/html" }],
         body: Buffer.from(body).toString("base64"),
       });
     });
@@ -125,16 +122,12 @@ function setup({ pages, assets }) {
   }
 
   // Like the host: inject the assets once the new document has loaded.
-  async function settleAndInject() {
-    await cdp.once("Page.loadEventFired");
-    for (const source of sources) await evaluate(source);
-    await delay(50);
-  }
-
   async function open(pathname) {
-    const loaded = settleAndInject();
+    const loaded = cdp.once("Page.loadEventFired");
     await cdp.send("Page.navigate", { url: ORIGIN + pathname });
     await loaded;
+    for (const source of sources) await evaluate(source);
+    await delay(50);
   }
 
   async function press(key) {
@@ -165,7 +158,6 @@ function setup({ pages, assets }) {
   return {
     sources,
     evaluate,
-    settleAndInject,
     open,
     press,
     delay,

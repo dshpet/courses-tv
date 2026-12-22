@@ -78,7 +78,13 @@ import kotlinx.coroutines.launch
 sealed interface Load<out T> {
     data object Loading : Load<Nothing>
     data class Ready<T>(val value: T) : Load<T>
-    class Failed(val error: Throwable, val retry: () -> Unit) : Load<Nothing>
+
+    /** Stays until the retry has its answer, so the button keeps the focus. */
+    class Failed(val error: Throwable, private val again: () -> Unit) : Load<Nothing> {
+        private var retrying by mutableStateOf(false)
+        val retry: Pair<String, () -> Unit>
+            get() = if (retrying) "Trying again…" to {} else "Try again" to { retrying = true; again() }
+    }
 }
 
 /** Bumped each time the screen comes back to the front, to read personal data again. */
@@ -409,7 +415,7 @@ fun Message(title: String, text: String, vararg actions: Pair<String, () -> Unit
 fun LoadError(failed: Load.Failed, signIn: () -> Unit) = if (failed.error is SignedOutException) {
     Message("Signed out", "Your session has ended. Sign in again to continue.", "Sign in" to signIn)
 } else {
-    Message("Can’t connect", "The courses didn’t load. Check the TV’s internet connection and try again.", "Try again" to failed.retry)
+    Message("Can’t connect", "The courses didn’t load. Check the TV’s internet connection and try again.", failed.retry)
 }
 
 @Composable

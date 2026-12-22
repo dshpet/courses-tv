@@ -44,8 +44,7 @@ class Api(client: OkHttpClient, private val token: () -> String? = { WebViewCook
 
     val isSignedIn: Boolean get() = token() != null
 
-    /** A JSON object's text; anything else (a proxy's HTML page) is an error. */
-    suspend fun get(url: String): String = call(Request.Builder().url(url)).also { if (!it.startsWith("{")) throw IOException("not JSON") }
+    suspend fun get(url: String): String = call(Request.Builder().url(url))
 
     suspend fun post(url: String, body: JSONObject) = write(Request.Builder().url(url).post(body.toString().toRequestBody(JSON)), body)
 
@@ -66,7 +65,7 @@ class Api(client: OkHttpClient, private val token: () -> String? = { WebViewCook
         http.newCall(request.header("Accept", "application/json").build()).execute().use { response ->
             if (response.code == 401) throw SignedOutException()
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-            response.body.string().trim()
+            response.body.string()
         }
     }
 

@@ -233,8 +233,8 @@ class SignInActivity : Activity() {
 }
 
 /**
- * Installs `site.js` and opens the sign-in dialog whenever the page shows its Sign In button, until
- * the user closes it. Checks every 0.5 s; pauses after 10 s without a button until the next page or resume.
+ * Installs `site.js` and opens the sign-in dialog when a page shows its Sign In button. Its Close
+ * button leaves it closed on that page, Back for good. Checks every 0.5 s; pauses after 10 s without a button until the next page or resume.
  */
 private class SitePage(private val webView: WebView, private val canPrompt: () -> Boolean) {
 
@@ -243,6 +243,7 @@ private class SitePage(private val webView: WebView, private val canPrompt: () -
     private val check = Runnable { check() }
     private var prompting = true
     private var misses = 0
+    private var opened = false
     private var generation = 0
 
     /** Idempotent: the script installs once per document. */
@@ -252,6 +253,7 @@ private class SitePage(private val webView: WebView, private val canPrompt: () -
 
     fun startPrompting() {
         misses = 0
+        opened = false
         if (prompting) schedule(0)
     }
 
@@ -282,10 +284,15 @@ private class SitePage(private val webView: WebView, private val canPrompt: () -
             if (expected != generation || !prompting || !canPrompt()) return@call
             when (result.removeSurrounding("\"")) {
                 "ready" -> {
+                    if (opened) return@call
                     misses = 0
                     call("openSignIn()") {}
                 }
-                "consent", "open", "opening" -> misses = 0 // the cookie banner and the dialog come first
+                "open" -> {
+                    misses = 0
+                    opened = true
+                }
+                "consent", "opening" -> misses = 0 // the cookie banner comes first
                 else -> misses++
             }
             if (misses < MAX_MISSES) schedule(CHECK_MILLIS)

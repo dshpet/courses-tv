@@ -1,8 +1,8 @@
 (() => {
   "use strict";
 
-  // Remote-control aid for the site's own dialogs: the cookie banner and the sign-in
-  // dialog. It moves focus, and clicks only what the user selects. It never reads or writes field
+  // Remote-control aid for the site's own dialogs: the cookie banner and the sign-in dialog. It opens
+  // the sign-in dialog, moves focus and clicks what the user selects. It never reads or writes field
   // values and never makes a consent choice on the user's behalf.
   if (location.protocol !== "https:" || location.hostname !== "plus.thegreatcourses.com") return;
   if (window.__coursesTvSite) return;

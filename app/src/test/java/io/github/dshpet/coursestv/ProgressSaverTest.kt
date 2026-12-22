@@ -68,6 +68,15 @@ class ProgressSaverTest {
     }
 
     @Test
+    fun `seeking too far, into the closing 10 percent, and back doesn't finish the lecture`() {
+        val saver = saver(lecture(1, watched = 600))
+        saver.playing(1750)
+        saver.playing(900)
+        saver.save(910)
+        assertEquals(listOf(1 to 900, 1 to 910), sent)
+    }
+
+    @Test
     fun `leaving in the closing 10 percent saves the lecture as finished`() {
         val saver = saver(lecture(1, watched = 600))
         saver.save(1650)

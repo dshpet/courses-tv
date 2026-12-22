@@ -71,7 +71,7 @@ class GuidebookActivity : TvActivity() {
         var percent by remember { mutableIntStateOf(0) }
         when (val book = load { Pdf.open(download(courseId, url) { percent = it }) }) {
             Load.Loading -> Message(title, if (percent > 0) "Loading the guidebook… $percent%" else "Loading the guidebook…")
-            is Load.Failed -> Message("Can’t open the guidebook", "Check the TV’s internet connection and try again.", "Try again" to book.retry, "Back" to ::finish)
+            is Load.Failed -> Message("Can’t open the guidebook", "Check the TV’s internet connection and try again.", book.retry, "Back" to ::finish)
             is Load.Ready -> {
                 Pages(courseId, title, book.value)
                 DisposableEffect(book.value) { onDispose { app.scope.launch { book.value.close() } } }
@@ -137,7 +137,8 @@ class GuidebookActivity : TvActivity() {
         val file = dir.resolve("$courseId.pdf")
         // lastModified is the fetch time, so a cached file expires; it is not touched on reads.
         if (file.length() > 0 && System.currentTimeMillis() - file.lastModified() < FRESH_MILLIS) return@withContext file
-        val part = dir.resolve("$courseId.part")
+        // Its own file: a download left behind by Back can still be ending.
+        val part = File.createTempFile("$courseId-", ".part", dir)
         try {
             app.http.newCall(Request.Builder().url(url).build()).execute().use { response ->
                 if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
@@ -164,7 +165,7 @@ class GuidebookActivity : TvActivity() {
         } finally {
             part.delete()
         }
-        dir.listFiles { it.extension == "pdf" }.orEmpty().sortedByDescending { it.lastModified() }.drop(KEPT).forEach { it.delete() }
+        dir.listFiles().orEmpty().sortedByDescending { it.lastModified() }.drop(KEPT).forEach { it.delete() }
         file
     }
 

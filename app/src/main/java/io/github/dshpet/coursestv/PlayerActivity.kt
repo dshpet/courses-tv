@@ -2,6 +2,7 @@ package io.github.dshpet.coursestv
 
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.annotation.OptIn
@@ -22,7 +23,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,6 +61,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.compose.ContentFrame
+import kotlin.properties.ReadWriteProperty
+import kotlin.reflect.KProperty
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -370,33 +372,30 @@ class PlayerActivity : TvActivity() {
         var button by remember { mutableIntStateOf(0) }
         var line by remember { mutableIntStateOf(0) }
         var inputs by remember { mutableIntStateOf(0) }
-        var captions by remember { mutableStateOf(settings.captions) }
-        var quality by remember { mutableIntStateOf(settings.quality) }
-        var speed by remember { mutableFloatStateOf(settings.speed) }
-        var captionSize by remember { mutableFloatStateOf(settings.captionSize) }
         val focus = remember { FocusRequester() }
 
         val next = now?.next
-        val upNext = if (controls) null else now?.upNext(speed)
+        val upNext = if (controls) null else now?.upNext(settings.speed)
 
         // A height this lecture lacks plays as the highest one under it, or its lowest.
+        val quality = settings.quality
         val chosen = if (quality == 0) 0 else state.heights.firstOrNull { it <= quality } ?: state.heights.lastOrNull() ?: quality
         val lines = buildList {
             add(SettingsLine("Quality"))
-            add(SettingsLine(if (quality == 0 && state.height > 0) "Auto (${state.height}p)" else "Auto", quality == 0) { quality = 0; setQuality(0) })
-            state.heights.forEach { height -> add(SettingsLine("${height}p", chosen == height) { quality = height; setQuality(height) }) }
+            add(SettingsLine(if (quality == 0 && state.height > 0) "Auto (${state.height}p)" else "Auto", quality == 0) { setQuality(0) })
+            state.heights.forEach { height -> add(SettingsLine("${height}p", chosen == height) { setQuality(height) }) }
             add(SettingsLine("Speed"))
-            SPEEDS.forEach { value -> add(SettingsLine(if (value == 1f) "Normal" else "${speedLabel(value)}×", speed == value) { speed = value; setSpeed(value) }) }
-            if (captions) {
+            SPEEDS.forEach { value -> add(SettingsLine(if (value == 1f) "Normal" else "${speedLabel(value)}×", settings.speed == value) { setSpeed(value) }) }
+            if (settings.captions) {
                 add(SettingsLine("Caption size"))
-                CAPTION_SIZES.forEach { (label, value) -> add(SettingsLine(label, captionSize == value) { captionSize = value; settings.captionSize = value }) }
+                CAPTION_SIZES.forEach { (label, value) -> add(SettingsLine(label, settings.captionSize == value) { settings.captionSize = value }) }
             }
         }
         val choices = lines.filter { it.choose != null }
 
         val buttons = buildList {
             add(PlayerButton("Lectures", Icons.list) { openLectures(course) })
-            add(PlayerButton(if (captions) "Captions on" else "Captions off", Icons.captions) { captions = !captions; setCaptions(captions) })
+            add(PlayerButton(if (settings.captions) "Captions on" else "Captions off", Icons.captions) { setCaptions(!settings.captions) })
             add(PlayerButton("Settings", Icons.settings) {
                 zone = Zone.Panel
                 line = choices.indexOfFirst { it.selected }.coerceAtLeast(0)
@@ -480,10 +479,10 @@ class PlayerActivity : TvActivity() {
             // Above the controls and the next lecture's card. Beside the settings panel while it is
             // open, so a new size can be seen.
             val panel = if (controls && zone == Zone.Panel) SETTINGS_WIDTH else 0.dp
-            Captions(state.cues, captionLook, captionSize, lifted = controls || upNext != null, modifier = Modifier.align(Alignment.BottomCenter).padding(end = panel))
+            Captions(state.cues, captionLook, settings.captionSize, lifted = controls || upNext != null, modifier = Modifier.align(Alignment.BottomCenter).padding(end = panel))
             if (state.buffering && state.error == null) Spinner(Modifier.align(Alignment.Center))
             AnimatedVisibility(controls, enter = fadeIn(tween(150)), exit = fadeOut(tween(400))) {
-                PlayerControls(course, now?.lecture, state.playWhenReady, time, speed, onBar = zone == Zone.Bar, buttons, selected)
+                PlayerControls(course, now?.lecture, state.playWhenReady, time, settings.speed, onBar = zone == Zone.Bar, buttons, selected)
             }
             AnimatedVisibility(controls && zone == Zone.Panel, Modifier.align(Alignment.CenterEnd), enter = fadeIn(tween(150)), exit = fadeOut(tween(150))) {
                 SettingsPanel(lines, choices.getOrNull(line))
@@ -581,23 +580,26 @@ class PlayerActivity : TvActivity() {
     }
 }
 
-/** Remembered between sessions; quality is a video height, 0 for Auto. Captions start as the TV has them. */
-private class PlayerSettings(context: Context, private val captionsByDefault: Boolean) {
+/**
+ * Remembered between sessions, and followed by the screen. Quality is a video height, 0 for Auto;
+ * captions start as the TV has them.
+ */
+private class PlayerSettings(context: Context, captionsByDefault: Boolean) {
     private val prefs = context.getSharedPreferences("player", Context.MODE_PRIVATE)
 
-    var captions: Boolean
-        get() = prefs.getBoolean("captions", captionsByDefault)
-        set(value) = prefs.edit { putBoolean("captions", value) }
+    var captions by kept(prefs.getBoolean("captions", captionsByDefault)) { putBoolean("captions", it) }
+    var captionSize by kept(prefs.getFloat("captionSize", 1f)) { putFloat("captionSize", it) }
+    var quality by kept(prefs.getInt("quality", 0)) { putInt("quality", it) }
+    var speed by kept(prefs.getFloat("speed", 1f)) { putFloat("speed", it) }
 
-    var captionSize: Float
-        get() = prefs.getFloat("captionSize", 1f)
-        set(value) = prefs.edit { putFloat("captionSize", value) }
+    private fun <T> kept(first: T, write: SharedPreferences.Editor.(T) -> Unit) = object : ReadWriteProperty<PlayerSettings, T> {
+        private var state by mutableStateOf(first)
 
-    var quality: Int
-        get() = prefs.getInt("quality", 0)
-        set(value) = prefs.edit { putInt("quality", value) }
+        override fun getValue(thisRef: PlayerSettings, property: KProperty<*>) = state
 
-    var speed: Float
-        get() = prefs.getFloat("speed", 1f)
-        set(value) = prefs.edit { putFloat("speed", value) }
+        override fun setValue(thisRef: PlayerSettings, property: KProperty<*>, value: T) {
+            state = value
+            prefs.edit { write(value) }
+        }
+    }
 }

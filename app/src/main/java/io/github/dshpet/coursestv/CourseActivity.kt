@@ -39,6 +39,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -74,12 +75,11 @@ class CourseActivity : TvActivity() {
         show(marks = true) { CourseScreen(id) }
     }
 
-    // The player's Lectures button.
+    // The player's Lectures button; the player was opened from this course.
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        val sameCourse = intent.getIntExtra(EXTRA_COURSE, 0) == this.intent.getIntExtra(EXTRA_COURSE, 0)
         setIntent(intent)
-        if (sameCourse) target = Target(intent.getIntExtra(EXTRA_LECTURE, 0), target.request + 1) else recreate()
+        target = Target(intent.getIntExtra(EXTRA_LECTURE, 0), target.request + 1)
     }
 
     override fun played(lecture: Int) {
@@ -120,11 +120,11 @@ class CourseActivity : TvActivity() {
 
         // Darker behind the lecture list, from the moment a lecture has the focus.
         val scrolled by remember { derivedStateOf { list.firstVisibleItemIndex > 0 } }
-        val shade by animateFloatAsState(if (scrolled || focused != null) 0.72f else 0f, tween(300), label = "shade")
+        val shade = animateFloatAsState(if (scrolled || focused != null) 0.72f else 0f, tween(300), label = "shade")
 
         Box(Modifier.fillMaxSize()) {
             Backdrop(picture)
-            Box(Modifier.fillMaxSize().background(Palette.background.copy(alpha = shade)))
+            Box(Modifier.fillMaxSize().drawBehind { drawRect(Palette.background, alpha = shade.value) })
             CompositionLocalProvider(LocalBringIntoViewSpec provides ComfortZone) {
                 LazyColumn(Modifier.fillMaxSize().onFocusChanged { pageFocused = it.hasFocus }, state = list, contentPadding = PaddingValues(bottom = 60.dp)) {
                     item {
@@ -253,7 +253,11 @@ class CourseActivity : TvActivity() {
             private set
 
         suspend fun read() {
-            if (!busy) entry = attempt { catalog.listEntry(course.id) }
+            if (!busy) readEntry()
+        }
+
+        private suspend fun readEntry() {
+            entry = attempt { catalog.listEntry(course.id) }
         }
 
         fun toggle() {
@@ -263,11 +267,10 @@ class CourseActivity : TvActivity() {
             changeFailed = false
             lifecycleScope.launch {
                 val current = known.getOrNull()
-                if (known.isSuccess) {
-                    changeFailed = attempt { if (current != null) catalog.removeFromList(current) else catalog.addToList(course) }.isFailure
-                }
+                val change = if (known.isSuccess) attempt { if (current != null) catalog.removeFromList(current) else catalog.addToList(course) } else null
+                readEntry()
+                changeFailed = (change ?: entry)?.isFailure == true
                 busy = false
-                read()
             }
         }
     }
@@ -275,7 +278,6 @@ class CourseActivity : TvActivity() {
     @Composable
     private fun Header(course: Course, next: Lecture?, myList: MyList, play: FocusRequester, modifier: Modifier) {
         val finished = course.lectures.count { it.isFinished }
-
         val all = finished == course.lectures.size
         val watched = course.watchedSeconds
         Column(modifier.padding(start = Dimens.screenH, top = 56.dp, bottom = 18.dp)) {
@@ -292,15 +294,14 @@ class CourseActivity : TvActivity() {
             )
             Text(course.description, color = Palette.text.copy(alpha = 0.8f), maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 12.dp).width(600.dp))
             Row(Modifier.padding(top = 22.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                val target = next ?: course.lectures.firstOrNull()
-                if (target != null) {
+                if (course.lectures.isNotEmpty()) {
                     val label = when {
                         next == null -> "Watch again"
                         next.isStarted -> "Resume lecture ${next.number}"
                         finished > 0 || course.lectures.any { it.isStarted } -> "Play lecture ${next.number}"
                         else -> "Play"
                     }
-                    TvButton(label, { play(course.id, target.number) }, Modifier.focusRequester(play), Icons.play)
+                    TvButton(label, { play(course.id) }, Modifier.focusRequester(play), Icons.play)
                 }
                 TvButton("My List", myList::toggle, icon = if (myList.holds) Icons.check else Icons.add)
                 if (course.guidebook.isNotEmpty()) {
