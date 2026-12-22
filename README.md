@@ -39,7 +39,7 @@ Built with Jetpack Compose for TV, Media3, Coil and OkHttp.
 
 ## Build and install
 
-1. Build with Android Studio, or JDK 17+ and the Android SDK with platform 37:
+1. Build with Android Studio, or JDK 17+ and the Android SDK with platform 37.1:
 
    ```sh
    ./gradlew assembleRelease
