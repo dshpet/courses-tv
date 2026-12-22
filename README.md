@@ -36,6 +36,7 @@ Built with Jetpack Compose for TV, Media3, Coil and OkHttp.
 | Course | Down from Play | To the lecture Play would play |
 | Player | Left/Right (held: faster) | Seek 10 s (30 s) |
 | Player | Down | Lectures, Captions, Settings (quality, speed, caption size), Next lecture |
+| Next lecture's card, in the last 7 s | Select; Back | Play it now; stop after this lecture |
 | Sign-in | Select on a field; Back | Open the keyboard; close it, then the dialog |
 
 ## Build and install

@@ -52,11 +52,6 @@ import androidx.tv.material3.Icon
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 
-/** Milliseconds; the duration is 0 until known. */
-data class PlaybackTime(val position: Long, val buffered: Long, val duration: Long) {
-    fun fraction(millis: Long): Float = if (duration > 0) (millis.toFloat() / duration).coerceIn(0f, 1f) else 0f
-}
-
 class PlayerButton(val label: String, val icon: ImageVector, val action: () -> Unit)
 
 /** A settings panel line: a section's title, or a choice in it. */
@@ -183,18 +178,19 @@ fun Captions(cues: List<String>, look: CaptionLook, size: Float, lifted: Boolean
     }
 }
 
+/** [seconds]: until it starts; null as the card fades. */
 @Composable
-fun UpNext(next: Lecture, seconds: Int) {
+fun UpNextCard(lecture: Lecture, seconds: Int?) {
     Row(
         Modifier.padding(end = Dimens.screenH, bottom = 40.dp).width(440.dp)
             .background(Palette.panel, RoundedCornerShape(8.dp)).padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AsyncImage(next.image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(128.dp, 72.dp).clip(RoundedCornerShape(4.dp)))
+        AsyncImage(lecture.image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(128.dp, 72.dp).clip(RoundedCornerShape(4.dp)))
         Column(Modifier.padding(start = 14.dp)) {
-            Text("Next lecture in $seconds s", style = Type.small, color = Palette.dim)
-            Text(next.numberedTitle, style = Type.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text("Select to play now", style = Type.small, color = Palette.dim)
+            Text(if (seconds != null) "Next lecture in $seconds s" else "Next lecture", style = Type.small, color = Palette.dim)
+            Text(lecture.numberedTitle, style = Type.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text("Select to play now, Back to stop here", style = Type.small, color = Palette.dim)
         }
     }
 }

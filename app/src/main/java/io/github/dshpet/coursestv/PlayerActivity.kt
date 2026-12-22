@@ -3,9 +3,11 @@ package io.github.dshpet.coursestv
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -59,7 +61,6 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.compose.ContentFrame
-import androidx.media3.ui.compose.state.rememberProgressStateWithTickInterval
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -75,7 +76,7 @@ class PlayerActivity : TvActivity() {
 
     private lateinit var player: ExoPlayer
     private lateinit var settings: PlayerSettings
-    private var progress: ProgressFeed? = null
+    private var playing by mutableStateOf<Playing?>(null)
     private var released = false
     private var restored = false
     private var reached = 0
@@ -115,10 +116,10 @@ class PlayerActivity : TvActivity() {
         player.setPlaybackSpeed(settings.speed)
         lifecycleScope.launch {
             while (isActive) {
-                delay(1000)
+                delay(TICK_MILLIS)
                 // The player may have been released while waiting.
                 if (released) break
-                progress?.tick()
+                playing?.tick()
             }
         }
         show { PlayerScreen(courseId, lecture) }
@@ -126,11 +127,10 @@ class PlayerActivity : TvActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        val feed = progress
-        if (feed != null) {
-            outState.putInt(STATE_LECTURE, feed.lecture.number)
-            // After release the player is gone; its final position was saved already.
-            if (!released) outState.putInt(STATE_SECONDS, (player.currentPosition / 1000).toInt())
+        val now = playing?.now
+        if (now != null) {
+            outState.putInt(STATE_LECTURE, now.lecture.number)
+            outState.putInt(STATE_SECONDS, (now.time.position / 1000).toInt())
         } else if (restored) {
             // Left again before the course had loaded.
             outState.putInt(STATE_LECTURE, reached)
@@ -147,7 +147,7 @@ class PlayerActivity : TvActivity() {
 
     // Saved before the screen behind resumes and reads progress back.
     override fun onPause() {
-        progress?.save()
+        playing?.save()
         if (isFinishing) release()
         super.onPause()
     }
@@ -166,8 +166,8 @@ class PlayerActivity : TvActivity() {
 
     private fun release() {
         if (!::player.isInitialized || released) return
+        playing?.save()
         released = true
-        progress?.save()
         session?.release()
         session = null
         player.release()
@@ -175,7 +175,7 @@ class PlayerActivity : TvActivity() {
 
     private fun start(course: Course, requested: Int) {
         // Once, and not after release: the course may finish loading after the player is gone.
-        if (progress != null || released || isFinishing) return
+        if (playing != null || released || isFinishing) return
         val first = course.lectures.firstOrNull { it.number == requested } ?: course.nextUp ?: course.lectures.firstOrNull() ?: return finish()
         val from = when {
             // Exactly where it was, also in a part the service doesn't keep (first 2 min, last 10%).
@@ -183,10 +183,9 @@ class PlayerActivity : TvActivity() {
             intent.getBooleanExtra(EXTRA_FROM_START, false) -> 0
             else -> first.startSeconds
         }
-        val queue = course.lectures.dropWhile { it.number != first.number }
-        progress = ProgressFeed(course, first, from).also(player::addListener)
-        answer(first)
-        player.setMediaItems(queue.map { mediaItem(course, it) }, 0, from * 1000L)
+        val playing = Playing(course, first, from).also(player::addListener)
+        this.playing = playing
+        player.setMediaItems(playing.queue.map { mediaItem(course, it) }, 0, from * 1000L)
         player.prepare()
         // The user may have left while it loaded.
         player.playWhenReady = !restored && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
@@ -206,14 +205,9 @@ class PlayerActivity : TvActivity() {
         )
         .build()
 
-    private fun Course.lecture(item: MediaItem?): Lecture? = lectures.firstOrNull { it.number.toString() == item?.mediaId }
-
-    // The course page behind focuses the lecture playback reached.
-    private fun answer(lecture: Lecture) = setResult(RESULT_OK, Intent().putExtra(EXTRA_LECTURE, lecture.number))
-
     /** The course page at the lecture playing: the one behind the player, or a new one. */
     private fun openLectures(course: Course) {
-        val lecture = progress?.lecture?.number ?: 0
+        val lecture = playing?.now?.lecture?.number ?: 0
         setResult(RESULT_CANCELED) // the lecture goes in the new intent
         startActivity(CourseActivity.intent(this, course.id, lecture).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
         finish()
@@ -241,18 +235,61 @@ class PlayerActivity : TvActivity() {
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, !on).build()
     }
 
-    /** The player's position and events, fed to a [ProgressSaver]. */
-    private inner class ProgressFeed(private val course: Course, first: Lecture, start: Int) : Player.Listener {
+    /**
+     * What is playing, for the whole app: the screen, the remote's keys, the saves and the course page
+     * behind all take it from here. The lecture changes in one place, [onMediaItemTransition].
+     */
+    private inner class Playing(course: Course, first: Lecture, start: Int) : Player.Listener {
+        /** The player's queue: [first] and the lectures after it. */
+        val queue = course.lectures.dropWhile { it.number != first.number }
         private val saver = ProgressSaver(first, start) { lecture, seconds -> catalog.saveProgress(course, lecture, seconds) }
-        private val seconds: Int get() = (player.currentPosition / 1000).toInt()
 
-        val lecture: Lecture get() = saver.lecture
+        // When a lecture last started by itself, on the clock of key events.
+        private var startedItself = 0L
+
+        var now by mutableStateOf(at(PlaybackTime(start * 1000L, 0, 0)))
+            private set
+
+        init {
+            answer()
+        }
+
+        private fun at(time: PlaybackTime) = Now(saver.lecture, queue.getOrNull(queue.indexOfFirst { it.number == saver.lecture.number } + 1), time)
+
+        private fun read() {
+            if (released) return
+            now = at(PlaybackTime(player.currentPosition, player.bufferedPosition, player.duration.takeIf { it != C.TIME_UNSET } ?: 0L))
+        }
+
+        // The course page behind focuses the lecture playback reached.
+        private fun answer() = setResult(RESULT_OK, Intent().putExtra(EXTRA_LECTURE, saver.lecture.number))
 
         fun tick() {
+            read()
             if (player.isPlaying) saver.playing(seconds)
         }
 
-        fun save() = saver.save(seconds)
+        private val seconds: Int get() = (now.time.position / 1000).toInt()
+
+        fun save() {
+            read()
+            saver.save(seconds)
+        }
+
+        /**
+         * Plays [lecture], unless it has started already. Never "the next one": the player may have
+         * moved on by itself since the user saw the choice, and that would skip a lecture.
+         */
+        fun goTo(lecture: Lecture) {
+            if (lecture.number == now.lecture.number) return
+            save()
+            player.seekToDefaultPosition(queue.indexOfFirst { it.number == lecture.number })
+        }
+
+        /** Whether a key pressed at [time] was meant for the card of the lecture that has started by itself meanwhile. */
+        fun startedMeanwhile(time: Long): Boolean = startedItself > 0 && time - startedItself < LATE_MILLIS
+
+        override fun onEvents(player: Player, events: Player.Events) = read()
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             if (!isPlaying && player.playbackState == Player.STATE_READY) save()
@@ -264,14 +301,18 @@ class PlayerActivity : TvActivity() {
         }
 
         override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
-            val next = course.lecture(item) ?: return
-            if (next == saver.lecture) return
+            val index = queue.indexOfFirst { it.number.toString() == item?.mediaId }
+            val next = queue.getOrNull(index) ?: return
+            if (next.number == saver.lecture.number) return
             val auto = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
             val start = saver.moveTo(next, ended = auto)
-            if (start > 0) player.seekTo(start * 1000L)
-            answer(next)
+            if (start > 0) player.seekTo(index, start * 1000L)
+            answer()
+            read() // now, not in onEvents: a key can come before that
+            if (!auto) return
+            startedItself = SystemClock.uptimeMillis()
             // Asleep in front of the TV, the course would be saved as watched to its end.
-            if (auto && ++autoStarts >= ASK_AFTER) {
+            if (++autoStarts >= ASK_AFTER) {
                 player.pause()
                 asking = true
             }
@@ -322,8 +363,8 @@ class PlayerActivity : TvActivity() {
             player.addListener(state)
             onDispose { player.removeListener(state) }
         }
-        val times = rememberProgressStateWithTickInterval(player, tickIntervalMs = 500)
-        val time = PlaybackTime(times.currentPositionMs, times.bufferedPositionMs, times.durationMs.takeIf { it != C.TIME_UNSET } ?: 0L)
+        val now = playing?.now
+        val time = now?.time ?: PlaybackTime(0, 0, 0)
         var controls by remember { mutableStateOf(true) }
         var zone by remember { mutableStateOf(Zone.Bar) }
         var button by remember { mutableIntStateOf(0) }
@@ -335,10 +376,8 @@ class PlayerActivity : TvActivity() {
         var captionSize by remember { mutableFloatStateOf(settings.captionSize) }
         val focus = remember { FocusRequester() }
 
-        val current = course.lecture(state.item)
-        val next = current?.let { now -> course.lectures.firstOrNull { it.number > now.number } }
-        val remaining = ((time.duration - time.position) / speed).toLong()
-        val upNext = next != null && time.duration > 0 && remaining in 1..UP_NEXT_MILLIS && !controls
+        val next = now?.next
+        val upNext = if (controls) null else now?.upNext(speed)
 
         // A height this lecture lacks plays as the highest one under it, or its lowest.
         val chosen = if (quality == 0) 0 else state.heights.firstOrNull { it <= quality } ?: state.heights.lastOrNull() ?: quality
@@ -362,7 +401,7 @@ class PlayerActivity : TvActivity() {
                 zone = Zone.Panel
                 line = choices.indexOfFirst { it.selected }.coerceAtLeast(0)
             })
-            if (next != null) add(PlayerButton("Next lecture", Icons.next) { progress?.save(); player.seekToNextMediaItem() })
+            if (next != null) add(PlayerButton("Next lecture", Icons.next) { playing?.goTo(next) })
         }
         val selected = button.coerceAtMost(buttons.lastIndex)
 
@@ -386,7 +425,8 @@ class PlayerActivity : TvActivity() {
                     event.key == Key.DirectionLeft -> zone = Zone.Buttons
                 }
                 select -> if (repeat == 0) when {
-                    upNext && !wasShown -> player.seekToNextMediaItem()
+                    !wasShown && upNext != null -> playing?.goTo(upNext.lecture)
+                    !wasShown && playing?.startedMeanwhile(event.nativeKeyEvent.eventTime) == true -> Unit
                     zone == Zone.Buttons -> buttons[at].action()
                     // Not isPlaying: that is false while buffering.
                     else -> if (player.playWhenReady) player.pause() else player.play()
@@ -440,22 +480,23 @@ class PlayerActivity : TvActivity() {
             // Above the controls and the next lecture's card. Beside the settings panel while it is
             // open, so a new size can be seen.
             val panel = if (controls && zone == Zone.Panel) SETTINGS_WIDTH else 0.dp
-            Captions(state.cues, captionLook, captionSize, lifted = controls || upNext, modifier = Modifier.align(Alignment.BottomCenter).padding(end = panel))
+            Captions(state.cues, captionLook, captionSize, lifted = controls || upNext != null, modifier = Modifier.align(Alignment.BottomCenter).padding(end = panel))
             if (state.buffering && state.error == null) Spinner(Modifier.align(Alignment.Center))
             AnimatedVisibility(controls, enter = fadeIn(tween(150)), exit = fadeOut(tween(400))) {
-                PlayerControls(course, current, state.playWhenReady, time, speed, onBar = zone == Zone.Bar, buttons, selected)
+                PlayerControls(course, now?.lecture, state.playWhenReady, time, speed, onBar = zone == Zone.Bar, buttons, selected)
             }
             AnimatedVisibility(controls && zone == Zone.Panel, Modifier.align(Alignment.CenterEnd), enter = fadeIn(tween(150)), exit = fadeOut(tween(150))) {
                 SettingsPanel(lines, choices.getOrNull(line))
             }
-            AnimatedVisibility(upNext, Modifier.align(Alignment.BottomEnd), enter = fadeIn(), exit = fadeOut()) {
-                if (next != null) UpNext(next, (remaining / 1000).toInt())
+            // By lecture, so the card still names the one it announced while it fades.
+            Crossfade(upNext?.lecture, Modifier.align(Alignment.BottomEnd), label = "up next") { lecture ->
+                if (lecture != null) UpNextCard(lecture, upNext?.takeIf { it.lecture == lecture }?.seconds)
             }
             if (asking && state.error == null) {
                 Box(Modifier.fillMaxSize().background(Palette.background.copy(alpha = 0.92f))) {
                     Message(
                         "Are you still watching?",
-                        current?.let { "Next: ${it.numberedTitle}" }.orEmpty(),
+                        now?.let { "Next: ${it.lecture.numberedTitle}" }.orEmpty(),
                         "Keep watching" to {
                             stillHere()
                             player.play()
@@ -486,7 +527,6 @@ class PlayerActivity : TvActivity() {
         var playWhenReady by mutableStateOf(player.playWhenReady)
         var buffering by mutableStateOf(true)
         var ended by mutableStateOf(false)
-        var item by mutableStateOf(player.currentMediaItem)
         var cues by mutableStateOf(emptyList<String>())
         var error by mutableStateOf<PlaybackException?>(null)
 
@@ -500,7 +540,6 @@ class PlayerActivity : TvActivity() {
             buffering = state == Player.STATE_BUFFERING || state == Player.STATE_IDLE
             ended = state == Player.STATE_ENDED
         }
-        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) { item = mediaItem }
         override fun onCues(cueGroup: CueGroup) { cues = cueGroup.cues.mapNotNull { it.text?.toString()?.trim()?.takeIf(String::isNotEmpty) } }
         // Also cleared when playback recovers.
         override fun onPlayerErrorChanged(error: PlaybackException?) { this.error = error }
@@ -521,7 +560,8 @@ class PlayerActivity : TvActivity() {
         private const val STATE_LECTURE = "lecture"
         private const val STATE_SECONDS = "seconds"
         private const val HIDE_AFTER_MILLIS = 5_000L
-        private const val UP_NEXT_MILLIS = 20_000L
+        private const val TICK_MILLIS = 500L
+        private const val LATE_MILLIS = 1_000L
         private const val ASK_AFTER = 3
         private val SPEEDS = listOf(0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
         private val CAPTION_SIZES = listOf("Small" to 0.8f, "Normal" to 1f, "Large" to 1.3f, "Extra large" to 1.6f)
