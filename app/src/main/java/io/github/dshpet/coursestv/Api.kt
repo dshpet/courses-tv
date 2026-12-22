@@ -38,9 +38,11 @@ suspend fun <T> attempt(block: suspend () -> T): Result<T> = try {
 }
 
 /** The service's JSON API, called as the website calls it: the site's `global_auth_token` cookie is the Bearer token. */
-class Api(client: OkHttpClient) {
+class Api(client: OkHttpClient, private val token: () -> String? = { WebViewCookies.token }, private val writes: Boolean = BuildConfig.WRITES) {
 
     private val http = client.newBuilder().cookieJar(WebViewCookies).build()
+
+    val isSignedIn: Boolean get() = token() != null
 
     /** A JSON object's text; anything else (a proxy's HTML page) is an error. */
     suspend fun get(url: String): String = call(Request.Builder().url(url)).also { if (!it.startsWith("{")) throw IOException("not JSON") }
@@ -51,7 +53,7 @@ class Api(client: OkHttpClient) {
 
     // Debug and read-only builds change nothing on the account.
     private suspend fun write(request: Request.Builder, body: JSONObject? = null) {
-        if (BuildConfig.WRITES) {
+        if (writes) {
             call(request)
         } else {
             val sent = request.build()
@@ -60,7 +62,7 @@ class Api(client: OkHttpClient) {
     }
 
     private suspend fun call(request: Request.Builder): String = withContext(Dispatchers.IO) {
-        WebViewCookies.token?.let { request.header("Authorization", "Bearer $it") }
+        token()?.let { request.header("Authorization", "Bearer $it") }
         http.newCall(request.header("Accept", "application/json").build()).execute().use { response ->
             if (response.code == 401) throw SignedOutException()
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")

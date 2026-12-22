@@ -48,6 +48,9 @@ android {
         buildConfig = true
     }
 
+    // Log and SystemClock do nothing in unit tests.
+    testOptions { unitTests.isReturnDefaultValues = true }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

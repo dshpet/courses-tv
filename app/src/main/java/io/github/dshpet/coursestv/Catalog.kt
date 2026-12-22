@@ -11,6 +11,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -39,9 +40,15 @@ class NotKeptException : IOException("not kept")
  * personal data for 10 s, each loaded once for concurrent callers; answers are also kept on the TV
  * ([Stash]) for the [Source] reads. JSON is mapped off the main thread.
  */
-class Catalog(private val api: Api, private val scope: CoroutineScope, private val counts: SharedPreferences, private val stash: Stash) {
+class Catalog(
+    private val api: Api,
+    private val scope: CoroutineScope,
+    private val counts: SharedPreferences,
+    private val stash: Stash,
+    private val retryAfterMillis: List<Long> = listOf(2_000, 5_000),
+) {
 
-    val isSignedIn: Boolean get() = WebViewCookies.token != null
+    val isSignedIn: Boolean get() = api.isSignedIn
 
     // Key → (expiry, load).
     private val cache = HashMap<String, Pair<Long, Deferred<Any>>>()
@@ -207,7 +214,14 @@ class Catalog(private val api: Api, private val scope: CoroutineScope, private v
         val previous = saving
         saving = scope.launch {
             previous?.join()
-            attempt { postProgress(course, lecture, seconds) }.onFailure { Log.w(TAG, "Progress not saved: ${it.message}") }
+            var result = attempt { postProgress(course, lecture, seconds) }
+            // The save on leaving the player has no later one to make up for it.
+            for (wait in retryAfterMillis) {
+                if (result.isSuccess || result.exceptionOrNull() is SignedOutException) break
+                delay(wait)
+                result = attempt { postProgress(course, lecture, seconds) }
+            }
+            result.onFailure { Log.w(TAG, "Progress not saved: ${it.message}") }
         }
         // Reads from now on wait for this save.
         forget(PROGRESS)
