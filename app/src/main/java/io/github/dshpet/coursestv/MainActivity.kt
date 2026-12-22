@@ -17,8 +17,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -250,7 +252,8 @@ class MainActivity : TvActivity() {
 
     @Composable
     private fun SearchTab() {
-        var query by rememberSaveable { mutableStateOf("") }
+        val field = rememberTextFieldState()
+        val query = field.text.toString()
         val first = remember { FocusRequester() }
         val results = load(query, keepOnFailure = false) {
             if (query.isNotBlank()) delay(250) // once typing pauses
@@ -260,7 +263,7 @@ class MainActivity : TvActivity() {
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.padding(start = Dimens.screenH, top = 12.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 // Down goes to the first result, not to the one under the field.
-                SearchField(query, { query = it }, toResults = { (results as? Load.Ready)?.value?.isNotEmpty() == true && first.requestFocus() })
+                SearchField(field, toResults = { (results as? Load.Ready)?.value?.isNotEmpty() == true && first.requestFocus() })
                 Text(
                     when {
                         query.isBlank() || results is Load.Failed -> ""
@@ -279,26 +282,25 @@ class MainActivity : TvActivity() {
     }
 
     @Composable
-    private fun SearchField(query: String, onQuery: (String) -> Unit, toResults: () -> Boolean) {
+    private fun SearchField(state: TextFieldState, toResults: () -> Boolean) {
         val keyboard = LocalSoftwareKeyboardController.current
         val focusManager = LocalFocusManager.current
         var focused by remember { mutableStateOf(false) }
         BasicTextField(
-            value = query,
-            onValueChange = onQuery,
-            singleLine = true,
+            state = state,
+            lineLimits = TextFieldLineLimits.SingleLine,
             textStyle = Type.body.copy(color = Palette.text, fontSize = 20.sp),
             cursorBrush = SolidColor(Palette.accent),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search, showKeyboardOnFocus = false),
-            keyboardActions = KeyboardActions(onSearch = {
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            onKeyboardAction = {
                 keyboard?.hide()
                 if (!toResults()) focusManager.moveFocus(FocusDirection.Down)
-            }),
+            },
             modifier = Modifier
                 .width(420.dp)
                 .onFocusChanged { focused = it.isFocused }
-                // The TV keyboard opens on focus whatever showKeyboardOnFocus says; once Back closes
-                // it, Select reopens it. Up and Down leave the field.
+                // The keyboard opens on focus; once Back closes it, Select reopens it.
+                // Up and Down leave the field.
                 .onPreviewKeyEvent { event ->
                     val down = event.type == KeyEventType.KeyDown
                     when (event.key) {
@@ -308,7 +310,7 @@ class MainActivity : TvActivity() {
                         else -> false
                     }
                 },
-            decorationBox = { field ->
+            decorator = { field ->
                 Row(
                     Modifier
                         .background(Palette.surface, RoundedCornerShape(50))
@@ -319,7 +321,7 @@ class MainActivity : TvActivity() {
                     Icon(Icons.search, contentDescription = null, tint = Palette.dim, modifier = Modifier.size(22.dp))
                     Spacer(Modifier.width(12.dp))
                     Box {
-                        if (query.isEmpty()) Text("Search courses", style = Type.body, fontSize = 20.sp, color = Palette.faint)
+                        if (state.text.isEmpty()) Text("Search courses", style = Type.body, fontSize = 20.sp, color = Palette.faint)
                         field()
                     }
                 }
