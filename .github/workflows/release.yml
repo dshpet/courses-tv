@@ -1,0 +1,44 @@
+name: Release
+
+# A version tag (v0.20) runs the checks, then publishes the signed app. The tag's message becomes the
+# release notes.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag is the app's version
+        run: grep -F "versionName = \"${GITHUB_REF_NAME#v}\"" app/build.gradle.kts
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      # Built from nothing: no cache another run could have written.
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-disabled: true
+      - run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" "build-tools;36.0.0" > /dev/null
+      # Always the same key, so a new version installs over the old one.
+      - name: Build and sign
+        run: |
+          base64 -d <<< "$SIDELOAD_KEYSTORE" > app/sideload.keystore
+          ./gradlew assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk courses-tv.apk
+        env:
+          SIDELOAD_KEYSTORE: ${{ secrets.SIDELOAD_KEYSTORE }}
+      - run: gh release create "$GITHUB_REF_NAME" courses-tv.apk --verify-tag --notes-from-tag --title "Courses TV ${GITHUB_REF_NAME#v}"
+        env:
+          GH_TOKEN: ${{ github.token }}

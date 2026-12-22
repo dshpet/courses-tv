@@ -39,13 +39,10 @@ Built with Jetpack Compose for TV, Media3, Coil and OkHttp.
 | Next lecture's card, in the last 7 s | Select; Back | Play it now; stop after this lecture |
 | Sign-in | Select on a field; Back | Open the keyboard; close it, then the dialog |
 
-## Build and install
+## Install
 
-1. Build with Android Studio, or JDK 17+ and the Android SDK with platform 37.1:
-
-   ```sh
-   ./gradlew assembleRelease
-   ```
+1. Download [courses-tv.apk](https://github.com/dshpet/courses-tv/releases/latest/download/courses-tv.apk),
+   the [latest release](https://github.com/dshpet/courses-tv/releases/latest).
 
 2. On the TV: Settings → System → About, press Select on *Android TV OS build* seven times; then
    Developer options → *Wireless debugging* → *Pair device with pairing code*.
@@ -55,13 +52,35 @@ Built with Jetpack Compose for TV, Media3, Coil and OkHttp.
    ```sh
    adb pair <ip>:<port>
    adb connect <ip>:<port>
-   adb install -r app/build/outputs/apk/release/app-release.apk
+   adb install -r courses-tv.apk
    adb shell cmd package compile -m speed -f io.github.dshpet.coursestv
    ```
 
-Release builds are signed with `app/sideload.keystore` (a copy of a debug keystore, git-ignored) if
-present, else the local debug key; keep one key so updates install. `assembleReadOnly` builds a
-release app that sends no changes to the account.
+A release installs over the one before it. Over a build signed with another key it doesn't: uninstall
+that one first, then sign in again.
+
+## Build
+
+With Android Studio, or JDK 17+ and the Android SDK with platform 37.1:
+
+```sh
+./gradlew assembleRelease     # app/build/outputs/apk/release/app-release.apk
+```
+
+Builds are signed with `app/sideload.keystore` (a copy of a debug keystore, git-ignored) if present,
+else the local debug key. `assembleReadOnly` builds a release app that sends no changes to the
+account.
+
+To release, raise `versionCode` and `versionName`, then push a tag with that version. Its message
+becomes the release notes:
+
+```sh
+git tag -a v0.20 -m "What changed"
+git push origin v0.20
+```
+
+GitHub then runs the checks, signs the app with the key in the `SIDELOAD_KEYSTORE` secret (the
+keystore in Base64) and publishes it.
 
 ## Test
 
