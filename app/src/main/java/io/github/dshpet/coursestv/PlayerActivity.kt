@@ -78,6 +78,7 @@ class PlayerActivity : TvActivity() {
     private var progress: ProgressFeed? = null
     private var released = false
     private var restored = false
+    private var reached = 0
     private var resumeAt = 0
 
     // Lectures started by themselves since the remote was last used; after a few, playback waits.
@@ -92,7 +93,7 @@ class PlayerActivity : TvActivity() {
         super.onCreate(savedInstanceState)
         val courseId = intent.getIntExtra(EXTRA_COURSE, 0).takeIf { it > 0 } ?: return finish()
         // Rebuilt after process death: the lecture playback had reached, paused.
-        val reached = savedInstanceState?.getInt(STATE_LECTURE) ?: 0
+        reached = savedInstanceState?.getInt(STATE_LECTURE) ?: 0
         restored = reached > 0
         resumeAt = savedInstanceState?.getInt(STATE_SECONDS) ?: 0
         val lecture = if (restored) reached else intent.getIntExtra(EXTRA_LECTURE, 0)
@@ -102,6 +103,7 @@ class PlayerActivity : TvActivity() {
             .setMediaSourceFactory(DefaultMediaSourceFactory(http))
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
             .setHandleAudioBecomingNoisy(true)
+            .setUsePlatformDiagnostics(false)
             .build()
         captionLook = CaptionLook(this)
         settings = PlayerSettings(this, captionLook.enabled)
@@ -124,10 +126,15 @@ class PlayerActivity : TvActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        progress?.let {
-            outState.putInt(STATE_LECTURE, it.lecture.number)
+        val feed = progress
+        if (feed != null) {
+            outState.putInt(STATE_LECTURE, feed.lecture.number)
             // After release the player is gone; its final position was saved already.
             if (!released) outState.putInt(STATE_SECONDS, (player.currentPosition / 1000).toInt())
+        } else if (restored) {
+            // Left again before the course had loaded.
+            outState.putInt(STATE_LECTURE, reached)
+            outState.putInt(STATE_SECONDS, resumeAt)
         }
     }
 
