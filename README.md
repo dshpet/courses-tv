@@ -12,7 +12,8 @@ subscription, made for the Chromecast with Google TV. Runs on Google TV and Andr
 
 Home, Search, Subjects, My List, course pages with guidebooks and professors, and a player with
 captions, quality and speed. Screens are native and use the service's JSON API with your website
-session: you sign in through the website's own dialog, and the app stores no password or token.
+session: you sign in through the website's own dialog, and the app stores no password or token and
+collects no usage data.
 Progress is saved to your account, so the website and phone app continue from the same place.
 
 Built with Jetpack Compose for TV, Media3, Coil and OkHttp.
